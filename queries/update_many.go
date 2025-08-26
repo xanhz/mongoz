@@ -4,25 +4,37 @@ import (
 	"context"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type UpdateManyQuery struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	update *builders.UpdateBuilder
 	opts   *options.UpdateManyOptionsBuilder
 }
 
-func UpdateMany(coll *mongo.Collection) *UpdateManyQuery {
+func UpdateMany(coll *mongo.Collection, hook *hooks.HookManager) *UpdateManyQuery {
 	return &UpdateManyQuery{
-		coll:   coll,
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
 		filter: builders.Filter(),
 		update: builders.Update(),
 		opts:   options.UpdateMany(),
 	}
+}
+
+func (q *UpdateManyQuery) GetFilter() any {
+	return q.filter.Build()
+}
+
+func (q *UpdateManyQuery) GetUpdate() any {
+	return q.update.Build()
 }
 
 // FilterBuilder methods
@@ -224,5 +236,25 @@ func (q *UpdateManyQuery) Comment(comment string) *UpdateManyQuery {
 // Execute methods
 
 func (q *UpdateManyQuery) Exec(ctx context.Context) (*mongo.UpdateResult, error) {
-	return q.coll.UpdateMany(ctx, q.filter.Build(), q.update.Build(), q.opts)
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventUpdateMany, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	result, err := q.coll.UpdateMany(ctx, q.filter.Build(), q.update.Build(), q.opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventUpdateMany, ctx, q, result)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return result, nil
 }

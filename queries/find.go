@@ -5,19 +5,31 @@ import (
 	"time"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type FindQuery[T any] struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	opts   *options.FindOptionsBuilder
 }
 
-func Find[T any](coll *mongo.Collection) *FindQuery[T] {
-	return &FindQuery[T]{coll: coll, filter: builders.Filter(), opts: options.Find()}
+func Find[T any](coll *mongo.Collection, hook *hooks.HookManager) *FindQuery[T] {
+	return &FindQuery[T]{
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
+		filter: builders.Filter(),
+		opts:   options.Find(),
+	}
+}
+
+func (q *FindQuery[T]) GetFilter() any {
+	return q.filter.Build()
 }
 
 // FilterBuilder methods
@@ -162,6 +174,14 @@ func (q *FindQuery[T]) NoCursorTimeout(noCursorTimeout bool) *FindQuery[T] {
 // Execute methods
 
 func (q *FindQuery[T]) Exec(ctx context.Context) ([]*T, error) {
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventFind, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	cursor, err := q.coll.Find(ctx, q.filter.Build(), q.opts)
 	if err != nil {
 		return nil, err
@@ -180,6 +200,14 @@ func (q *FindQuery[T]) Exec(ctx context.Context) ([]*T, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventFind, ctx, q, docs)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return docs, nil
 }
 

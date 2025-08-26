@@ -4,26 +4,33 @@ import (
 	"context"
 	"reflect"
 
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type InsertOneQuery[T any] struct {
-	coll *mongo.Collection
+	basequery
 	doc  *T
 	opts *options.InsertOneOptionsBuilder
 }
 
-func InsertOne[T any](coll *mongo.Collection) *InsertOneQuery[T] {
+func InsertOne[T any](coll *mongo.Collection, hook *hooks.HookManager) *InsertOneQuery[T] {
 	return &InsertOneQuery[T]{
-		coll: coll,
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
 		opts: options.InsertOne(),
 	}
 }
 
 // Document methods
+func (q *InsertOneQuery[T]) GetDocument() *T {
+	return q.doc
+}
 
-func (q *InsertOneQuery[T]) Document(doc *T) *InsertOneQuery[T] {
+func (q *InsertOneQuery[T]) SetDocument(doc *T) *InsertOneQuery[T] {
 	q.doc = doc
 	return q
 }
@@ -47,6 +54,14 @@ func (q *InsertOneQuery[T]) Exec(ctx context.Context) (*mongo.InsertOneResult, e
 		return nil, mongo.ErrNilDocument
 	}
 
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventInsertOne, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	result, err := q.coll.InsertOne(ctx, q.doc, q.opts)
 	if err != nil {
 		return result, err
@@ -55,6 +70,13 @@ func (q *InsertOneQuery[T]) Exec(ctx context.Context) (*mongo.InsertOneResult, e
 	// Automatically set the ID field if it exists and is settable
 	if result.InsertedID != nil {
 		q.setIDField(result.InsertedID)
+	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventInsertOne, ctx, q, q.doc)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return result, nil

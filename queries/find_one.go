@@ -5,19 +5,31 @@ import (
 	"errors"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type FindOneQuery[T any] struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	opts   *options.FindOneOptionsBuilder
 }
 
-func FindOne[T any](coll *mongo.Collection) *FindOneQuery[T] {
-	return &FindOneQuery[T]{coll: coll, filter: builders.Filter(), opts: options.FindOne()}
+func FindOne[T any](coll *mongo.Collection, hook *hooks.HookManager) *FindOneQuery[T] {
+	return &FindOneQuery[T]{
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
+		filter: builders.Filter(),
+		opts:   options.FindOne(),
+	}
+}
+
+func (q *FindOneQuery[T]) GetFilter() any {
+	return q.filter.Build()
 }
 
 // FilterBuilder methods
@@ -137,14 +149,30 @@ func (q *FindOneQuery[T]) Comment(comment string) *FindOneQuery[T] {
 // Execute methods
 
 func (q *FindOneQuery[T]) Exec(ctx context.Context) (*T, error) {
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventFindOne, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var doc T
-	err := q.coll.FindOne(ctx, q.filter.Build(), q.opts).Decode(&doc)
+	err = q.coll.FindOne(ctx, q.filter.Build(), q.opts).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, nil
 		}
 		return nil, err
 	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventFindOne, ctx, q, &doc)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &doc, nil
 }
 

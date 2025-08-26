@@ -4,19 +4,31 @@ import (
 	"context"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type DeleteOneQuery struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	opts   *options.DeleteOneOptionsBuilder
 }
 
-func DeleteOne(coll *mongo.Collection) *DeleteOneQuery {
-	return &DeleteOneQuery{coll: coll, filter: builders.Filter(), opts: options.DeleteOne()}
+func DeleteOne(coll *mongo.Collection, hook *hooks.HookManager) *DeleteOneQuery {
+	return &DeleteOneQuery{
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
+		filter: builders.Filter(),
+		opts:   options.DeleteOne(),
+	}
+}
+
+func (q *DeleteOneQuery) GetFilter() any {
+	return q.filter.Build()
 }
 
 // FilterBuilder methods
@@ -116,5 +128,25 @@ func (q *DeleteOneQuery) Comment(comment string) *DeleteOneQuery {
 // Execute methods
 
 func (q *DeleteOneQuery) Exec(ctx context.Context) (*mongo.DeleteResult, error) {
-	return q.coll.DeleteOne(ctx, q.filter.Build(), q.opts)
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventDeleteOne, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	result, err := q.coll.DeleteOne(ctx, q.filter.Build(), q.opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventDeleteOne, ctx, q, result)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return result, nil
 }

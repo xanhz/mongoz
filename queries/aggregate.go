@@ -3,23 +3,36 @@ package queries
 import (
 	"context"
 
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type AggregateQuery struct {
-	coll     *mongo.Collection
+	basequery
 	pipeline []bson.D
 	opts     *options.AggregateOptionsBuilder
 }
 
-func Aggregate(coll *mongo.Collection) *AggregateQuery {
+func Aggregate(coll *mongo.Collection, hook *hooks.HookManager) *AggregateQuery {
 	return &AggregateQuery{
-		coll:     coll,
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
 		pipeline: make([]bson.D, 0),
 		opts:     options.Aggregate(),
 	}
+}
+
+func (q *AggregateQuery) GetPipeline() []bson.D {
+	return q.pipeline
+}
+
+func (q *AggregateQuery) SetPipeline(pipeline []bson.D) *AggregateQuery {
+	q.pipeline = pipeline
+	return q
 }
 
 // Pipeline stage methods
@@ -189,6 +202,14 @@ func (q *AggregateQuery) Let(let any) *AggregateQuery {
 // Execute methods
 
 func (q *AggregateQuery) Exec(ctx context.Context) ([]any, error) {
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventAggregate, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	cursor, err := q.coll.Aggregate(ctx, q.pipeline, q.opts)
 	if err != nil {
 		return nil, err
@@ -208,6 +229,13 @@ func (q *AggregateQuery) Exec(ctx context.Context) ([]any, error) {
 	err = cursor.Err()
 	if err != nil {
 		return nil, err
+	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventAggregate, ctx, q, docs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return docs, nil

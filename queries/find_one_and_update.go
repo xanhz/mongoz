@@ -5,25 +5,33 @@ import (
 	"errors"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type FindOneAndUpdateQuery[T any] struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	update *builders.UpdateBuilder
 	opts   *options.FindOneAndUpdateOptionsBuilder
 }
 
-func FindOneAndUpdate[T any](coll *mongo.Collection) *FindOneAndUpdateQuery[T] {
+func FindOneAndUpdate[T any](coll *mongo.Collection, hook *hooks.HookManager) *FindOneAndUpdateQuery[T] {
 	return &FindOneAndUpdateQuery[T]{
-		coll:   coll,
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
 		filter: builders.Filter(),
 		update: builders.Update(),
 		opts:   options.FindOneAndUpdate(),
 	}
+}
+
+func (q *FindOneAndUpdateQuery[T]) GetFilter() any {
+	return q.filter.Build()
 }
 
 // FilterBuilder methods
@@ -185,14 +193,30 @@ func (q *FindOneAndUpdateQuery[T]) BypassDocumentValidation(bypass bool) *FindOn
 // Execute methods
 
 func (q *FindOneAndUpdateQuery[T]) Exec(ctx context.Context) (*T, error) {
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventFindOneAndUpdate, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var doc T
-	err := q.coll.FindOneAndUpdate(ctx, q.filter.Build(), q.update.Build(), q.opts).Decode(&doc)
+	err = q.coll.FindOneAndUpdate(ctx, q.filter.Build(), q.update.Build(), q.opts).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, nil
 		}
 		return nil, err
 	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventFindOneAndUpdate, ctx, q, &doc)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &doc, nil
 }
 

@@ -4,25 +4,37 @@ import (
 	"context"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type UpdateOneQuery struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	update *builders.UpdateBuilder
 	opts   *options.UpdateOneOptionsBuilder
 }
 
-func UpdateOne(coll *mongo.Collection) *UpdateOneQuery {
+func UpdateOne(coll *mongo.Collection, hook *hooks.HookManager) *UpdateOneQuery {
 	return &UpdateOneQuery{
-		coll:   coll,
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
 		filter: builders.Filter(),
 		update: builders.Update(),
 		opts:   options.UpdateOne(),
 	}
+}
+
+func (q *UpdateOneQuery) GetFilter() any {
+	return q.filter.Build()
+}
+
+func (q *UpdateOneQuery) GetUpdate() any {
+	return q.update.Build()
 }
 
 // FilterBuilder methods
@@ -224,5 +236,25 @@ func (q *UpdateOneQuery) Comment(comment string) *UpdateOneQuery {
 // Execute methods
 
 func (q *UpdateOneQuery) Exec(ctx context.Context) (*mongo.UpdateResult, error) {
-	return q.coll.UpdateOne(ctx, q.filter.Build(), q.update.Build(), q.opts)
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventUpdateOne, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	result, err := q.coll.UpdateOne(ctx, q.filter.Build(), q.update.Build(), q.opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventUpdateOne, ctx, q, result)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return result, nil
 }

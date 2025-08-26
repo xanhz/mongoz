@@ -5,19 +5,31 @@ import (
 	"errors"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type FindOneAndDeleteQuery[T any] struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	opts   *options.FindOneAndDeleteOptionsBuilder
 }
 
-func FindOneAndDelete[T any](coll *mongo.Collection) *FindOneAndDeleteQuery[T] {
-	return &FindOneAndDeleteQuery[T]{coll: coll, filter: builders.Filter(), opts: options.FindOneAndDelete()}
+func FindOneAndDelete[T any](coll *mongo.Collection, hook *hooks.HookManager) *FindOneAndDeleteQuery[T] {
+	return &FindOneAndDeleteQuery[T]{
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
+		filter: builders.Filter(),
+		opts:   options.FindOneAndDelete(),
+	}
+}
+
+func (q *FindOneAndDeleteQuery[T]) GetFilter() any {
+	return q.filter.Build()
 }
 
 // FilterBuilder methods
@@ -127,14 +139,30 @@ func (q *FindOneAndDeleteQuery[T]) Comment(comment string) *FindOneAndDeleteQuer
 // Execute methods
 
 func (q *FindOneAndDeleteQuery[T]) Exec(ctx context.Context) (*T, error) {
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventFindOneAndDelete, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var doc T
-	err := q.coll.FindOneAndDelete(ctx, q.filter.Build(), q.opts).Decode(&doc)
+	err = q.coll.FindOneAndDelete(ctx, q.filter.Build(), q.opts).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, nil
 		}
 		return nil, err
 	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventFindOneAndDelete, ctx, q, &doc)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &doc, nil
 }
 

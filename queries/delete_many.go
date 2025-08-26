@@ -4,19 +4,31 @@ import (
 	"context"
 
 	"github.com/xanhz/mongoz/builders"
+	"github.com/xanhz/mongoz/hooks"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type DeleteManyQuery struct {
-	coll   *mongo.Collection
+	basequery
 	filter *builders.FilterBuilder
 	opts   *options.DeleteManyOptionsBuilder
 }
 
-func DeleteMany(coll *mongo.Collection) *DeleteManyQuery {
-	return &DeleteManyQuery{coll: coll, filter: builders.Filter(), opts: options.DeleteMany()}
+func DeleteMany(coll *mongo.Collection, hook *hooks.HookManager) *DeleteManyQuery {
+	return &DeleteManyQuery{
+		basequery: basequery{
+			coll: coll,
+			hook: hook,
+		},
+		filter: builders.Filter(),
+		opts:   options.DeleteMany(),
+	}
+}
+
+func (q *DeleteManyQuery) GetFilter() any {
+	return q.filter.Build()
 }
 
 // FilterBuilder methods
@@ -116,5 +128,25 @@ func (q *DeleteManyQuery) Comment(comment string) *DeleteManyQuery {
 // Execute methods
 
 func (q *DeleteManyQuery) Exec(ctx context.Context) (*mongo.DeleteResult, error) {
-	return q.coll.DeleteMany(ctx, q.filter.Build(), q.opts)
+	var err error
+	if q.hook != nil {
+		ctx, err = q.hook.ExecPre(hooks.EventDeleteMany, ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	result, err := q.coll.DeleteMany(ctx, q.filter.Build(), q.opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if q.hook != nil {
+		_, err = q.hook.ExecPost(hooks.EventDeleteMany, ctx, q, result)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return result, nil
 }
